@@ -378,9 +378,12 @@
     async pull(force) {
       if (location.protocol === "file:") return;
       try {
-        const r = await fetch("/api/prices" + (force ? "?t=" + Date.now() : ""), { cache: force ? "no-store" : "default" });
-        if (!r.ok) return;
-        const j = await r.json(), p = j.settings || {};
+        // 두 곳 중 더 최근 시세를 씀: prices.json(매일 Claude가 조사해 올림), /api/prices(네이버 API 자동 수집, 키 설정 시)
+        const q = force ? "?t=" + Date.now() : "";
+        const get = (u) => fetch(u + q, { cache: force ? "no-store" : "default" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+        const [a, b] = await Promise.all([get("/prices.json"), get("/api/prices")]);
+        const t = (x) => Date.parse(((x || {}).settings || {}).priceUpdatedAt || 0) || 0;
+        const p = (t(b) > t(a) ? b : a).settings || {};
         if (!p.priceUpdatedAt) return;
         const st = load();
         if (!force && st.settings.priceUpdatedAt && Date.parse(st.settings.priceUpdatedAt) >= Date.parse(p.priceUpdatedAt)) return;

@@ -3,20 +3,20 @@
 window.RB_SEED = {
   version: 1,
   settings: {
-    ssdCost1tb: 330000,      // SSD 매입가(가정) 1TB
-    ssdCost2tb: 594000,      // 2TB = 1TB × 1.8
+    ssdCost1tb: 326800,      // SSD 매입가 1TB — prices.json 시세로 매일 갱신
+    ssdCost2tb: 515600,      // SSD 매입가 2TB — prices.json 시세로 매일 갱신
     ssdMarginPct: 10,        // 매입가 + 10%
     packagePrice: 39000,     // 설치 패키지
     installService: 49000,   // 장착 대행
     carePlan: 29000,         // 케어 플랜(연)
     remoteDiag: 9900,        // 정밀 원격 진단
-    priceDate: "2026-09",    // 시세 기준월(다나와)
+    priceDate: "2026-12-11", // 시세 기준일(다나와)
     autoApprove: true,       // 데모: 진단 자동 승인(실제 운영은 사람이 판독)
     kakaoUrl: "",            // 카카오톡 채널 주소
     preorder: true,          // 사전예약 기간(예약금 결제)
     swapPackage: 49000,      // SSD 교체 패키지(공구 + USB-C 복제 어댑터) — 가안
     ramPackage: 29000,       // RAM 설치 패키지 — 가안
-    ramCost16: 60000,        // DDR5 SO-DIMM 16GB 매입가(가정)
+    ramCost16: 350000,       // DDR5 SO-DIMM 16GB 매입가 — prices.json 시세로 매일 갱신
     greaseKit: 29000         // 서멀 구리스 재도포 키트 — 가안
   },
   models: [

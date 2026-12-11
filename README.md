@@ -63,7 +63,13 @@ python3 -m http.server 4173
 
 연결 전(값이 비어 있으면)에는 지금처럼 브라우저 저장소만 씀.
 
-### 3. 부품 시세 자동 반영 (`api/update-prices.js`)
+### 3. 부품 시세 자동 반영
+**기본: `prices.json`** — 매일 Claude 예약 작업이 다나와 최저가(삼성 990 EVO Plus 1TB·2TB, 삼성 노트북 DDR5-5600 16GB)를 조사해
+이 파일을 고치고 GitHub push → Vercel 배포까지 함. 사이트는 열 때와 10분마다 읽어서 매입가를 바꿈(판매가 = 시세 × (1 + 마진)).
+키·가입 필요 없음. 손으로 고치고 싶으면 이 파일 숫자만 바꿔 push하면 됨.
+
+**선택: 네이버 API 자동 수집 (`api/update-prices.js`)** — 아래 키를 넣으면 이것도 함께 돌고, 둘 중 더 최근 값이 쓰임.
+
 매일 오전 9시(KST, Vercel Cron) 네이버 쇼핑 검색 API로 SSD 1TB·2TB, DDR5 16GB 최저가를 모아 시세를 계산하고
 Vercel Blob 저장소(`repairbook-prices`, `prices/current.json`)에 매입가(`ssdCost1tb`, `ssdCost2tb`, `ramCost16`)와 시세 기준일을 저장함.
 사이트는 `/api/prices`를 열 때와 10분마다 읽어 바로 반영(판매가 = 시세 × (1 + 마진)). 최근 120회 기록도 함께 남음.
