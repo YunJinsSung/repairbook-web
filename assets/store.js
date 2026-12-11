@@ -1,5 +1,6 @@
-// 데이터 계층. 지금은 브라우저(localStorage)에 저장하고,
-// Supabase를 연결할 때는 이 파일의 load/save/insert 부분만 바꾸면 됨 (supabase/schema.sql 참고).
+// 데이터 계층. 기본은 브라우저(localStorage) 저장.
+// assets/config.js 에 Supabase 주소·anon 키를 넣으면 같은 데이터를 Supabase(rb_records, rb_app_state)에 동기화함.
+// 고객은 익명 로그인으로 본인 기록만, 운영자(rb_admins)는 전체 기록을 봄 (supabase/schema.sql 참고).
 (function () {
   const KEY = "repairbook_v1";
   const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -21,7 +22,91 @@
     mem = fresh();
     return mem;
   }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* ignore */ } }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) { /* ignore */ } Remote.schedule(); }
+
+  // ---------- Supabase 동기화 ----------
+  const CFG = window.RB_CONFIG || {};
+  const COLS = ["diagnoses", "upgrades", "orders", "repairs", "partners", "requests", "interests", "support"];
+  let sb = null, timer = null, stateJson = "";
+  const synced = {};
+  function loadScript(src) {
+    return new Promise((ok, no) => { const t = document.createElement("script"); t.src = src; t.onload = ok; t.onerror = () => no(new Error("load " + src)); document.head.appendChild(t); });
+  }
+  const Remote = {
+    enabled: !!(CFG.supabaseUrl && CFG.supabaseAnonKey),
+    ready: false, admin: false, email: "", error: "",
+    async init() {
+      if (!this.enabled) return;
+      try {
+        if (!window.supabase) await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2");
+        sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+        const { data } = await sb.auth.getSession();
+        if (!data.session) { const r = await sb.auth.signInAnonymously(); if (r.error) throw r.error; }
+        await this.pull();
+        this.ready = true;
+        this.schedule();
+        window.dispatchEvent(new CustomEvent("rb:data"));
+      } catch (e) { this.error = e.message || String(e); console.warn("[RepairBook] Supabase 연결 실패, 브라우저 저장소로 계속함:", e); }
+    },
+    async pull() {
+      const st = load();
+      const u = (await sb.auth.getUser()).data.user;
+      this.email = (u && u.email) || "";
+      const ad = await sb.rpc("rb_is_admin"); this.admin = !ad.error && !!ad.data;
+      const a = await sb.from("rb_app_state").select("data").eq("id", 1).maybeSingle();
+      if (a.data && a.data.data) {
+        if (Array.isArray(a.data.data.models) && a.data.data.models.length) st.models = a.data.data.models;
+        if (a.data.data.settings) st.settings = Object.assign({}, st.settings, a.data.data.settings);
+        stateJson = JSON.stringify({ models: st.models, settings: st.settings });
+      }
+      const r = await sb.from("rb_records").select("collection,id,data").order("created_at", { ascending: false }).limit(5000);
+      if (r.error) throw r.error;
+      const remote = {}; COLS.forEach((c) => (remote[c] = []));
+      for (const row of r.data) { if (remote[row.collection]) { remote[row.collection].push(row.data); synced[row.collection + "/" + row.id] = JSON.stringify(row.data); } }
+      // 원격 기록 + 아직 올라가지 않은 이 브라우저의 기록(다음 동기화 때 올라감)
+      for (const c of COLS) {
+        const ids = new Set(remote[c].map((x) => x.id));
+        const localOnly = this.admin ? [] : (st[c] || []).filter((x) => !x.id || !ids.has(x.id));
+        st[c] = localOnly.concat(remote[c]);
+      }
+      try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ }
+      this.schedule();
+    },
+    schedule() { if (!sb || !this.ready) return; clearTimeout(timer); timer = setTimeout(() => this.flush(), 300); },
+    async flush() {
+      const st = load(), rows = [], marks = [];
+      for (const c of COLS) for (const x of st[c] || []) {
+        if (!x.id) x.id = c.slice(0, 3).toUpperCase() + "-" + Date.now().toString(36) + rid();
+        const j = JSON.stringify(x), k = c + "/" + x.id;
+        if (synced[k] !== j) { rows.push({ collection: c, id: x.id, data: x }); marks.push([k, j]); }
+      }
+      if (rows.length) {
+        const { error } = await sb.from("rb_records").upsert(rows, { onConflict: "collection,id" });
+        if (error) console.warn("[RepairBook] 기록 동기화 실패:", error.message); else marks.forEach(([k, j]) => (synced[k] = j));
+      }
+      if (this.admin) {
+        const j = JSON.stringify({ models: st.models, settings: st.settings });
+        if (j !== stateJson) {
+          const { error } = await sb.from("rb_app_state").upsert({ id: 1, data: JSON.parse(j), updated_at: new Date().toISOString() });
+          if (error) console.warn("[RepairBook] 운영 설정 동기화 실패:", error.message); else stateJson = j;
+        }
+      }
+    },
+    async signIn(email, password) {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) return error.message;
+      mem = fresh(); await this.pull();
+      if (!this.admin) return "로그인은 됐지만 운영자(rb_admins)로 등록된 계정이 아니에요.";
+      window.dispatchEvent(new CustomEvent("rb:data"));
+      return "";
+    },
+    async signOut() {
+      await sb.auth.signOut(); this.admin = false; this.email = "";
+      mem = fresh(); try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+      await sb.auth.signInAnonymously(); await this.pull();
+      window.dispatchEvent(new CustomEvent("rb:data"));
+    }
+  };
 
   const norm = (s) => String(s || "").toUpperCase().replace(/[\s\-_/().]/g, "");
   const pad = (n, l = 4) => String(n).padStart(l, "0");
@@ -31,6 +116,8 @@
   const Store = {
     get s() { return load(); },
     save,
+    remote: Remote,
+    newOrderId() { return "RB-" + stamp() + "-" + rid(); },
     reset() { mem = fresh(); save(); },
     norm,
 
@@ -230,7 +317,7 @@
     gate(modelId) { return this.kitGate("ssd-add", modelId); },
     addOrder(o) {
       const s = load();
-      o.id = "RB-" + stamp() + "-" + rid();
+      o.id = o.id || "RB-" + stamp() + "-" + rid();
       o.createdAt = new Date().toISOString();
       o.status = 0;
       s.orders.unshift(o); save();
@@ -243,7 +330,7 @@
       const s = load();
       const key = norm(code || name);
       let r = s.requests.find((x) => x.key === key);
-      if (r) r.count++; else s.requests.push({ key, name: name || code, code: code || "", count: 1, at: new Date().toISOString() });
+      if (r) r.count++; else s.requests.push({ id: "Q-" + key.slice(0, 40) + "-" + rid(), key, name: name || code, code: code || "", count: 1, at: new Date().toISOString() });
       save();
     },
     REPAIR_STEPS: ["요청 접수", "수리점 확인", "방문·입고", "점검·견적", "수리 완료"],
@@ -257,9 +344,10 @@
       return x;
     },
     repair(id) { return load().repairs.find((x) => x.id === id); },
-    addPartner(x) { const s = load(); x.at = new Date().toISOString(); s.partners.unshift(x); save(); },
-    addInterest(i) { const s = load(); i.at = new Date().toISOString(); s.interests.unshift(i); save(); },
+    addPartner(x) { const s = load(); x.id = "P-" + stamp() + "-" + rid(); x.at = new Date().toISOString(); s.partners.unshift(x); save(); },
+    addInterest(i) { const s = load(); i.id = "I-" + stamp() + "-" + rid(); i.at = new Date().toISOString(); s.interests.unshift(i); save(); },
     addSupport(x) { const s = load(); x.at = new Date().toISOString(); x.id = "S-" + rid(); s.support.unshift(x); save(); return x; }
   };
   window.Store = Store;
+  Remote.init();
 })();

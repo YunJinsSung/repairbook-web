@@ -34,6 +34,78 @@
     return close;
   }
 
+  // ---------- 결제 (토스페이먼츠 결제위젯) ----------
+  const CFG = window.RB_CONFIG || {};
+  function loadScript(src) { return new Promise((ok, no) => { const t = document.createElement("script"); t.src = src; t.onload = ok; t.onerror = () => no(new Error("스크립트를 불러오지 못했어요")); document.head.appendChild(t); }); }
+  function payMode() {
+    const m = CFG.payments || "auto";
+    if (m !== "auto") return CFG.tossClientKey ? m : "demo";
+    if (!CFG.tossClientKey || location.protocol === "file:" || /^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(location.hostname)) return "demo";
+    return "toss";
+  }
+  const isTestKey = () => /^test_/.test(CFG.tossClientKey || "");
+  function payNote(extra) {
+    const base = payMode() === "toss"
+      ? (isTestKey() ? "테스트 결제 모드예요. 카드 정보를 넣어도 실제로 돈이 빠져나가지 않아요." : "토스페이먼츠로 안전하게 결제돼요.")
+      : "데모 화면이에요. 실제 결제는 일어나지 않아요.";
+    return base + " " + extra;
+  }
+  // 주문 데이터를 받아 결제 → 승인 → 주문 생성
+  function checkout(data, orderName) {
+    if (payMode() !== "toss") { const o = S.addOrder(data); location.hash = "#/done/" + o.id; return; }
+    const orderId = S.newOrderId();
+    try { sessionStorage.setItem("rb_pending", JSON.stringify({ orderId, amount: data.total, data, back: location.hash })); } catch (e) { /* ignore */ }
+    modal(`<div class="eyebrow">결제</div><div class="serif" style="font-size:22px;margin:8px 0 2px">${won(data.total)}</div><div class="small muted" style="margin-bottom:14px">${esc(orderName)}</div>
+      <div id="tossPm"></div><div id="tossAgr"></div><div class="err" id="ePay"></div>
+      <button class="btn solid block" id="tossGo" disabled style="margin-top:14px">결제 요청</button>
+      <p class="small muted" style="margin-top:10px">${esc(payNote(""))}</p>`, async (o) => {
+      const btn = $("#tossGo", o), err = $("#ePay", o);
+      try {
+        if (!window.TossPayments) await loadScript("https://js.tosspayments.com/v2/standard");
+        const widgets = window.TossPayments(CFG.tossClientKey).widgets({ customerKey: window.TossPayments.ANONYMOUS });
+        await widgets.setAmount({ currency: "KRW", value: data.total });
+        await Promise.all([
+          widgets.renderPaymentMethods({ selector: "#tossPm", variantKey: "DEFAULT" }),
+          widgets.renderAgreement({ selector: "#tossAgr", variantKey: "AGREEMENT" })
+        ]);
+        btn.disabled = false;
+        btn.addEventListener("click", async () => {
+          err.textContent = "";
+          const base = location.origin + location.pathname;
+          try {
+            await widgets.requestPayment({
+              orderId, orderName: orderName.slice(0, 100),
+              customerName: (data.ship && data.ship.name) || undefined,
+              customerMobilePhone: ((data.ship && data.ship.phone) || "").replace(/\D/g, "") || undefined,
+              successUrl: base + "?pay=success", failUrl: base + "?pay=fail"
+            });
+          } catch (e) { err.textContent = e.message || "결제를 진행하지 못했어요."; }
+        });
+      } catch (e) { err.textContent = "결제창을 불러오지 못했어요. " + (e.message || ""); }
+    });
+  }
+  // 결제창에서 돌아왔을 때(?pay=success|fail) 서버(/api/confirm)로 승인 요청
+  async function payReturn() {
+    const q = new URLSearchParams(location.search), st = q.get("pay");
+    if (!st) return;
+    let pend = null; try { pend = JSON.parse(sessionStorage.getItem("rb_pending") || "null"); } catch (e) { /* ignore */ }
+    const go = (hash) => { history.replaceState(null, "", location.pathname + hash); render(); };
+    const fail = (msg) => { go((pend && pend.back) || "#/orders"); modal(`<div class="eyebrow">결제</div><h3 style="margin:8px 0 10px">결제가 완료되지 않았어요</h3><p class="small muted">${esc(msg)}</p>`); };
+    if (st === "fail") return fail(q.get("message") || "결제를 취소했거나 실패했어요. 다시 시도해 주세요.");
+    const paymentKey = q.get("paymentKey"), orderId = q.get("orderId"), amount = Number(q.get("amount"));
+    if (S.order(orderId)) return go("#/done/" + orderId);
+    if (!pend || pend.orderId !== orderId || Number(pend.amount) !== amount) return fail("주문 정보와 결제 금액이 맞지 않아 승인하지 않았어요. 결제는 자동으로 취소돼요.");
+    app.innerHTML = `<div class="wrap page-head"><div class="eyebrow">결제</div><h1>결제를 확인하고 있어요</h1><p class="muted" style="margin-top:12px">창을 닫지 말고 잠시만 기다려 주세요.</p></div>`;
+    try {
+      const r = await fetch("/api/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paymentKey, orderId, amount }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return fail(j.message || "결제 승인에 실패했어요. (" + r.status + ")");
+      const o = S.addOrder(Object.assign({}, pend.data, { id: orderId, payment: { paymentKey, method: j.method || "", approvedAt: j.approvedAt || new Date().toISOString(), receipt: (j.receipt && j.receipt.url) || "", test: isTestKey() } }));
+      try { sessionStorage.removeItem("rb_pending"); } catch (e) { /* ignore */ }
+      go("#/done/" + o.id);
+    } catch (e) { fail("결제 승인 서버에 연결하지 못했어요. " + (e.message || "")); }
+  }
+
   // ---------- Router ----------
   function parse() {
     const h = location.hash.replace(/^#\/?/, "");
@@ -57,6 +129,7 @@
     maybePanel(r);
   }
   window.addEventListener("hashchange", render);
+  window.addEventListener("rb:data", () => { const a = document.activeElement; if (!a || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) render(); });
 
   // ---------- Shared bits ----------
   function searchBox(id, placeholder) {
@@ -815,7 +888,7 @@
           <div class="serif" style="font-size:18px;margin:10px 0 16px">${esc(m.name)} <span class="small muted">${esc(code)}</span></div>
           <div id="sum"></div>
           <button class="btn solid block" style="margin-top:22px" id="payBtn">${st.preorder ? "사전예약 결제하기" : "결제하기"}</button>
-          <p class="small muted" style="margin-top:12px">데모 화면이에요. 실제 결제는 일어나지 않아요. 부품 가격은 결제 시점 시세로 확정되고, 결제 후 2~3영업일 안에 출고돼요.</p>
+          <p class="small muted" style="margin-top:12px">${esc(payNote("부품 가격은 결제 시점 시세로 확정되고, 결제 후 2~3영업일 안에 출고돼요."))}</p>
         </div></aside>
       </form></div>`,
       bind() {
@@ -845,8 +918,7 @@
           if (!name || !/^[0-9\-\s]{9,14}$/.test(phone) || !addr) { $("#eShip").textContent = "이름, 휴대폰 번호, 주소를 확인해 주세요."; ok = false; }
           if (!ok) { toast("입력하지 않은 항목이 있어요."); return; }
           const s = sum();
-          const o = S.addOrder({ modelId: m.id, code, kind: O.kind, install: O.install, care: O.care, lines: s.rows.map((x) => [x[0].replace(/<[^>]+>/g, ""), x[1]]), total: s.total, diagnosisId: gate.d.id, ship: { name, phone, addr } });
-          location.hash = "#/done/" + o.id;
+          checkout({ modelId: m.id, code, kind: O.kind, install: O.install, care: O.care, lines: s.rows.map((x) => [x[0].replace(/<[^>]+>/g, ""), x[1]]), total: s.total, diagnosisId: gate.d.id, ship: { name, phone, addr } }, `${m.name} 저장공간 추가 키트`);
         });
       }
     };
@@ -903,7 +975,7 @@
           <div class="small muted" style="margin-bottom:16px">${esc(m.name)} ${esc(code)}</div>
           <div id="sum"></div>
           <button class="btn solid block" style="margin-top:22px">${st.preorder ? "사전예약 결제하기" : "결제하기"}</button>
-          <p class="small muted" style="margin-top:12px">데모 화면이에요. 실제 결제는 일어나지 않아요. 부품 가격은 결제 시점 시세로 확정돼요.</p>
+          <p class="small muted" style="margin-top:12px">${esc(payNote("부품 가격은 결제 시점 시세로 확정돼요."))}</p>
         </div></aside>
       </form></div>`,
       bind() {
@@ -932,8 +1004,7 @@
           if (!name || !/^[0-9\-\s]{9,14}$/.test(phone) || !addr) { $("#eShip").textContent = "이름, 휴대폰 번호, 주소를 확인해 주세요."; ok = false; }
           if (!ok) { toast("입력하지 않은 항목이 있어요."); return; }
           const sm = sum();
-          const o = S.addOrder({ modelId: m.id, code: code || typed.trim().toUpperCase(), kit, kitName: `${K.name} · ${sm.label}`, kind: O.kind, install: O.install, care: O.care, lines: sm.rows, total: sm.total, diagnosisId: gate.d.id, ship: { name, phone, addr } });
-          location.hash = "#/done/" + o.id;
+          checkout({ modelId: m.id, code: code || typed.trim().toUpperCase(), kit, kitName: `${K.name} · ${sm.label}`, kind: O.kind, install: O.install, care: O.care, lines: sm.rows, total: sm.total, diagnosisId: gate.d.id, ship: { name, phone, addr } }, `${K.name} · ${sm.label}`);
         });
       }
     };
@@ -948,7 +1019,7 @@
       html: `<div class="wrap page-head"><div class="eyebrow">주문 완료</div><h1>주문해 주셔서 고마워요</h1></div>
       <div class="wrap" style="padding-bottom:110px"><div class="two">
         <div>
-          <div class="spec"><div>주문번호</div><div class="serif">${esc(o.id)}</div><div>모델</div><div>${esc(m ? m.name : "")} <span class="small muted">${esc(o.code)}</span></div><div>결제 금액</div><div>${won(o.total)}</div><div>출고 예정</div><div>결제 후 2~3영업일</div></div>
+          <div class="spec"><div>주문번호</div><div class="serif">${esc(o.id)}</div><div>모델</div><div>${esc(m ? m.name : "")} <span class="small muted">${esc(o.code)}</span></div><div>결제 금액</div><div>${won(o.total)}${o.payment ? ` <span class="small muted">· ${esc(o.payment.method || "토스페이먼츠")}${o.payment.test ? " (테스트 결제)" : ""}</span>${o.payment.receipt ? ` <a class="tlink small" href="${esc(o.payment.receipt)}" target="_blank" rel="noopener">영수증</a>` : ""}` : ""}</div><div>출고 예정</div><div>결제 후 2~3영업일</div></div>
           ${o.kit && o.kit !== "ssd-add" ? `<div class="notice" style="margin-top:30px">${esc((KITS[o.kit] || {}).name || "")} 전용 영상 가이드는 출고와 함께 문자로 보내 드려요. 아래 저장공간 가이드는 분해·조립 순서가 같아 미리 봐 두면 도움이 돼요.</div>` : ""}<div class="eyebrow" style="margin:46px 0 14px">기다리는 동안</div>
           <ol class="numlist"><li><span class="n">01</span><div><div class="t">내 파일 미리 복사해 두기</div><div class="d">작업 1단계에서 다시 확인해요</div></div></li><li><span class="n">02</span><div><div class="t">휴대폰에서 가이드 열어 두기</div><div class="d">작업 중에는 노트북 화면을 볼 수 없어서 휴대폰으로 봐요</div></div></li><li><span class="n">03</span><div><div class="t">5분 미리보기</div><div class="d">전체 과정을 먼저 훑어보면 훨씬 수월해요</div></div></li></ol>
         </div>
@@ -1115,7 +1186,24 @@
   // ---------- Admin ----------
   let adminTab = "overview";
   function Admin() {
-    return { title: "운영자", html: `<div class="wrap page-head" style="padding-bottom:24px"><div class="eyebrow">운영자 관리 화면</div><h1>리페어북 운영</h1><p class="small muted" style="margin-top:10px">데모: 이 브라우저에 저장된 데이터예요. Supabase를 연결하면 모든 방문자의 데이터가 여기 모여요.</p></div><div class="wrap" style="padding-bottom:110px" id="adm"></div>`, bind: drawAdmin };
+    return { title: "운영자", html: `<div class="wrap page-head" style="padding-bottom:24px"><div class="eyebrow">운영자 관리 화면</div><h1>리페어북 운영</h1><p class="small muted" style="margin-top:10px">${S.remote.admin ? "Supabase에 모인 모든 방문자의 데이터예요." : S.remote.enabled ? "운영자로 로그인하면 모든 방문자의 데이터를 볼 수 있어요. 지금은 이 브라우저의 기록만 보여요." : "데모: 이 브라우저에 저장된 데이터예요. assets/config.js에 Supabase를 연결하면 모든 방문자의 데이터가 여기 모여요."}</p></div><div class="wrap" id="admAuth"></div><div class="wrap" style="padding-bottom:110px" id="adm"></div>`, bind() { drawAuth(); drawAdmin(); } };
+  }
+  function drawAuth() {
+    const el = $("#admAuth"), R = S.remote; if (!el) return;
+    if (!R.enabled) { el.innerHTML = ""; return; }
+    if (R.error) { el.innerHTML = `<div class="notice small" style="margin-bottom:24px">Supabase 연결 실패: ${esc(R.error)} — 이 브라우저의 데이터로 보여 드려요.</div>`; return; }
+    if (R.admin) {
+      el.innerHTML = `<div class="notice small" style="margin-bottom:24px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><span>운영자 ${esc(R.email)} 로그인 중 · 모든 방문자 데이터</span><button class="btn sm" id="admOut">로그아웃</button></div>`;
+      $("#admOut").addEventListener("click", async () => { await R.signOut(); toast("로그아웃했어요."); });
+      return;
+    }
+    el.innerHTML = `<form id="admLogin" class="notice" style="margin-bottom:24px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><div class="field" style="margin:0;flex:1;min-width:180px"><label>운영자 이메일</label><input type="email" id="admEmail" required autocomplete="username"/></div><div class="field" style="margin:0;flex:1;min-width:160px"><label>비밀번호</label><input type="password" id="admPw" required autocomplete="current-password"/></div><button class="btn sm solid">로그인</button><div class="err" id="admErr" style="flex-basis:100%"></div></form>`;
+    $("#admLogin").addEventListener("submit", async (e) => {
+      e.preventDefault(); $("#admErr").textContent = "확인 중…";
+      const msg = await R.signIn($("#admEmail").value.trim(), $("#admPw").value);
+      if (msg) { $("#admErr").textContent = msg; return; }
+      toast("운영자로 로그인했어요.");
+    });
   }
   function drawAdmin() {
     const el = $("#adm"); if (!el) return;
@@ -1155,7 +1243,8 @@
       const ps = s.partners || [];
       body = `<p class="small muted" style="margin-bottom:16px">등록된 제휴 수리점 ${SHOPS.length}곳(예시 데이터 · assets/data.js의 RB_SHOPS)</p>` + (ps.length ? `<table class="tbl"><thead><tr><th>시각</th><th>상호</th><th>지역</th><th>연락처</th><th>분야</th></tr></thead><tbody>${ps.map((x) => `<tr><td class="small">${fmtDate(x.at)}</td><td>${esc(x.name)}</td><td>${esc(x.region)}</td><td class="small">${esc(x.phone)}</td><td class="small">${x.tags.map(esc).join(" · ")}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">제휴 신청이 없어요.</div>`);
     } else if (adminTab === "requests") {
-      const rq = [...s.requests].sort((a, b) => b.count - a.count);
+      const g = {}; s.requests.forEach((x) => { const k = x.key || x.name; g[k] = g[k] ? Object.assign({}, g[k], { count: g[k].count + x.count }) : Object.assign({}, x); });
+      const rq = Object.values(g).sort((a, b) => b.count - a.count);
       body = rq.length ? `<ol class="numlist">${rq.map((x, i) => `<li><span class="n">${String(i + 1).padStart(2, "0")}</span><div style="display:flex;justify-content:space-between"><span class="t">${esc(x.name)}</span><span>${x.count}건</span></div></li>`).join("")}</ol>` : `<div class="empty">요청이 없어요.</div>`;
     } else if (adminTab === "interests") {
       body = s.interests.length ? `<table class="tbl"><thead><tr><th>시각</th><th>이름</th><th>연락처</th><th>경로</th></tr></thead><tbody>${s.interests.map((x) => `<tr><td class="small">${fmtDate(x.at)}</td><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td class="small">${esc(x.from || "")}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">관심 등록이 없어요.</div>`;
@@ -1236,6 +1325,7 @@
     window.addEventListener("scroll", () => $(".site-head").classList.toggle("scrolled", window.scrollY > 10), { passive: true });
     $("#footForm").addEventListener("submit", (e) => { e.preventDefault(); const fd = new FormData(e.target); S.addInterest({ name: fd.get("name") || "", email: fd.get("email"), from: "푸터" }); e.target.reset(); toast("등록했어요."); });
     render();
+    payReturn();
   }
   shell();
 })();

@@ -1,106 +1,77 @@
--- 리페어북 Supabase 스키마 (SQL Editor에 붙여 넣어 실행)
--- 웹사이트 assets/store.js 의 데이터 구조와 같음. 지금은 브라우저 저장소를 쓰고,
--- 이 표들을 만든 뒤 store.js 의 저장 부분을 Supabase 호출로 바꾸면 모든 방문자 데이터가 한곳에 모임.
+-- 리페어북 Supabase 스키마 — SQL Editor에 통째로 붙여 넣고 Run
+-- 웹사이트(assets/store.js)는 이 두 표만 씀:
+--   rb_app_state : 호환성 DB(모델 목록)와 가격·설정. 누구나 읽고, 운영자만 씀
+--   rb_records   : 진단·업그레이드·주문·수리·제휴·모델요청·관심등록·지원요청 기록(JSON)
+-- 고객은 익명 로그인(Authentication › Sign In / Providers › Anonymous sign-ins 켜기)으로 본인 기록만 보고,
+-- 운영자는 이메일 로그인 + rb_admins 등록으로 전체 기록을 봄.
 
-create table laptop_models (
-  id text primary key,                 -- 예: galaxy-book4-pro
-  brand text not null,
-  name text not null,
-  codes text[] not null,               -- 모델 코드 접두어 (예: {NT940XGK,NT960XGK})
-  total_slots int not null default 1,
-  empty_slots int not null default 0,
-  ssd_spec text,
-  max_tb int default 1,
-  ram text,
-  difficulty int check (difficulty between 1 and 5),
-  minutes int,
-  verified boolean not null default false,   -- 전문가 검수 완료
-  source text, warranty text, note text,
+create table if not exists public.rb_admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  note text,
+  created_at timestamptz default now()
+);
+
+create or replace function public.rb_is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.rb_admins where user_id = auth.uid())
+$$;
+grant execute on function public.rb_is_admin() to anon, authenticated;
+
+create table if not exists public.rb_app_state (
+  id int primary key default 1 check (id = 1),
+  data jsonb not null,                 -- { models: [...], settings: {...} }
   updated_at timestamptz default now()
 );
--- 판정은 저장하지 않고 계산: 빈 슬롯 1개 이상 + 검수 완료 = 가능
-create view model_verdicts as
-  select *, case when verified and empty_slots >= 1 then 'ok'
-                 when verified and empty_slots = 0 then 'no'
-                 else 'pending' end as verdict
-  from laptop_models;
 
-create table diagnoses (
-  id text primary key,                 -- RB-D-YYMMDD-XXXX
-  user_id uuid references auth.users(id),
-  symptom text not null,               -- storage | slow | power | display | battery | damage
-  model_id text references laptop_models(id),
-  model_code text,
-  input jsonb not null,                -- 점검 답변 (용량, 사용률 등)
-  grade text check (grade in ('A','B','C')),
-  reason text, next_action text,
-  photo_path text,                     -- 비공개 버킷 diagnosis-photos 경로
-  contact text,
-  status text not null default 'review' check (status in ('review','approved')),
-  created_at timestamptz default now(), approved_at timestamptz
+create table if not exists public.rb_records (
+  collection text not null check (collection in
+    ('diagnoses','upgrades','orders','repairs','partners','requests','interests','support')),
+  id text not null,                    -- RB-D-YYMMDD-XXXX, RB-YYMMDD-XXXX 등 사이트가 만든 번호
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  data jsonb not null,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  primary key (collection, id)
 );
+create index if not exists rb_records_user on public.rb_records(user_id);
+create index if not exists rb_records_created on public.rb_records(created_at desc);
 
-create table orders (
-  id text primary key,                 -- RB-YYMMDD-XXXX
-  user_id uuid references auth.users(id),
-  model_id text references laptop_models(id) not null,
-  model_code text not null,
-  diagnosis_id text references diagnoses(id) not null,   -- 결제 게이트
-  kind text check (kind in ('pkg','ssd1','ssd2')),
-  install_service boolean default false,
-  care_plan boolean default false,
-  lines jsonb not null, total int not null,
-  ship_name text, ship_phone text, ship_addr text,
-  status int not null default 0,       -- 0 결제 완료 … 5 장착 완료
-  created_at timestamptz default now(), completed_at timestamptz
-);
+create or replace function public.rb_touch() returns trigger language plpgsql as $$
+begin new.updated_at = now(); return new; end $$;
+drop trigger if exists rb_records_touch on public.rb_records;
+create trigger rb_records_touch before update on public.rb_records for each row execute function public.rb_touch();
 
-create table support_requests (
-  id bigint generated always as identity primary key,
-  user_id uuid references auth.users(id),
-  type text,                           -- remote | repair | remote-diag
-  order_id text references orders(id), diagnosis_id text references diagnoses(id),
-  model_id text, step int, message text,
-  created_at timestamptz default now()
-);
+-- 보안(RLS)
+alter table public.rb_admins enable row level security;
+alter table public.rb_app_state enable row level security;
+alter table public.rb_records enable row level security;
 
-create table model_requests (
-  key text primary key, name text, code text, count int default 1,
-  created_at timestamptz default now()
-);
+drop policy if exists "운영자 본인 확인" on public.rb_admins;
+create policy "운영자 본인 확인" on public.rb_admins for select using (user_id = auth.uid());
 
-create table interests (
-  id bigint generated always as identity primary key,
-  name text, email text not null, source text,
-  created_at timestamptz default now()
-);
+drop policy if exists "누구나 조회" on public.rb_app_state;
+drop policy if exists "운영자 등록" on public.rb_app_state;
+drop policy if exists "운영자 수정" on public.rb_app_state;
+create policy "누구나 조회" on public.rb_app_state for select using (true);
+create policy "운영자 등록" on public.rb_app_state for insert with check (public.rb_is_admin());
+create policy "운영자 수정" on public.rb_app_state for update using (public.rb_is_admin()) with check (public.rb_is_admin());
 
-create table settings (
-  id int primary key default 1 check (id = 1),
-  data jsonb not null                  -- 가격·시세 기준월·카카오 채널 주소 등
-);
+drop policy if exists "내 기록 조회" on public.rb_records;
+drop policy if exists "내 기록 등록" on public.rb_records;
+drop policy if exists "내 기록 수정" on public.rb_records;
+drop policy if exists "운영자 삭제" on public.rb_records;
+create policy "내 기록 조회" on public.rb_records for select
+  using (user_id = auth.uid() or public.rb_is_admin());
+create policy "내 기록 등록" on public.rb_records for insert
+  with check (user_id = auth.uid() or public.rb_is_admin());
+create policy "내 기록 수정" on public.rb_records for update
+  using (user_id = auth.uid() or public.rb_is_admin())
+  with check (user_id = auth.uid() or public.rb_is_admin());
+create policy "운영자 삭제" on public.rb_records for delete using (public.rb_is_admin());
 
--- 보안(RLS): 호환성 DB와 가격은 누구나 읽기, 쓰기는 운영자만
-alter table laptop_models enable row level security;
-alter table settings enable row level security;
-alter table diagnoses enable row level security;
-alter table orders enable row level security;
-alter table support_requests enable row level security;
-alter table model_requests enable row level security;
-alter table interests enable row level security;
-
-create policy "누구나 조회" on laptop_models for select using (true);
-create policy "누구나 조회" on settings for select using (true);
-
--- 로그인한 고객은 본인 진단·주문·지원 요청만
-create policy "내 진단" on diagnoses for select using (auth.uid() = user_id);
-create policy "진단 등록" on diagnoses for insert with check (auth.uid() = user_id and status = 'review');
-create policy "내 주문" on orders for select using (auth.uid() = user_id);
-create policy "내 지원" on support_requests for select using (auth.uid() = user_id);
-create policy "지원 등록" on support_requests for insert with check (auth.uid() = user_id);
-
--- 누구나 남길 수 있는 것(읽기는 운영자만)
-create policy "관심 등록" on interests for insert with check (true);
-
--- 주문 생성·진단 승인·모델 요청 집계·운영자 쓰기는 Edge Function(비밀 키)에서 처리:
---   결제 위젯 승인 확인 → 게이트(A 판정 + 승인 + 모델 가능) 재검사 → orders insert
+-- 운영자 등록: Authentication › Users 에서 이메일 사용자를 만든 뒤, 아래 이메일을 바꿔 실행
+-- insert into public.rb_admins (user_id, note)
+--   select id, '대표' from auth.users where email = '운영자@이메일.com';
+--
+-- 첫 운영자 로그인 후 사이트의 운영자 화면에서 아무 설정이나 한 번 저장하면
+-- 지금 사이트의 모델 목록·가격이 rb_app_state 에 올라가고, 그때부터 모든 방문자가 같은 값을 봄.
