@@ -63,7 +63,19 @@ python3 -m http.server 4173
 
 연결 전(값이 비어 있으면)에는 지금처럼 브라우저 저장소만 씀.
 
-### 3. 실제 결제로 전환 (판매 시작 시)
+### 3. 부품 시세 자동 반영 (`api/update-prices.js`)
+매일 오전 9시(KST, Vercel Cron) 네이버 쇼핑 검색 API로 SSD 1TB·2TB, DDR5 16GB 최저가를 모아 시세를 계산하고
+Supabase `rb_app_state.settings`의 매입가(`ssdCost1tb`, `ssdCost2tb`, `ramCost16`)와 시세 기준일을 바꿈.
+사이트는 실시간 구독으로 바로 반영(판매가 = 시세 × (1 + 마진)). 기록은 `rb_price_history`에 남음.
+
+- 계산: 중고·외장·액세서리·다른 규격(2230/2242/SATA)·묶음 상품을 빼고, 하위 10%를 잘라 낸 뒤 그 위 10개의 중앙값
+- 안전장치: 쓸 만한 상품이 5개 미만이거나 직전 시세보다 35% 넘게 변하면 그 부품은 반영하지 않음
+- 운영자 화면 › 설정 › ‘지금 시세 갱신’으로 바로 실행 가능
+- Vercel 환경변수: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `CRON_SECRET`
+- 네이버 키: developers.naver.com › Application 등록 › 사용 API ‘검색’ 선택 → Client ID/Secret (하루 25,000회 무료)
+- Hobby 플랜 Cron은 하루 1회까지라 하루 1번 갱신. 더 자주 바꾸려면 Pro 전환 후 `vercel.json`의 schedule 수정
+
+### 4. 실제 결제로 전환 (판매 시작 시)
 1. 토스페이먼츠 가맹점 가입·심사 → 개발자센터 › API 키 › **결제위젯 연동 키** 확인
 2. `assets/config.js`의 `tossClientKey`를 내 키로 교체
 3. Vercel › Settings › Environment Variables에 `TOSS_SECRET_KEY` = 짝이 되는 시크릿 키 → Redeploy

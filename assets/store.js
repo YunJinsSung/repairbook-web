@@ -45,6 +45,7 @@
         await this.pull();
         this.ready = true;
         this.schedule();
+        this.listen();
         window.dispatchEvent(new CustomEvent("rb:data"));
       } catch (e) { this.error = e.message || String(e); console.warn("[RepairBook] Supabase 연결 실패, 브라우저 저장소로 계속함:", e); }
     },
@@ -71,6 +72,29 @@
       }
       try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ }
       this.schedule();
+    },
+    // 운영 설정(가격 포함)이 DB에서 바뀌면 바로 반영 — 매일 시세 갱신, 운영자 수정 모두
+    listen() {
+      try {
+        sb.channel("rb_app_state").on("postgres_changes", { event: "*", schema: "public", table: "rb_app_state" }, (p) => {
+          const d = p.new && p.new.data; if (!d) return;
+          const st = load();
+          if (d.settings) st.settings = Object.assign({}, st.settings, d.settings);
+          if (Array.isArray(d.models) && d.models.length) st.models = d.models;
+          stateJson = JSON.stringify({ models: st.models, settings: st.settings });
+          try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ }
+          window.dispatchEvent(new CustomEvent("rb:data"));
+        }).subscribe();
+      } catch (e) { console.warn("[RepairBook] 실시간 구독 실패:", e); }
+    },
+    async refreshPrices() {
+      if (!sb) return { message: "Supabase가 연결되지 않았어요." };
+      const { data } = await sb.auth.getSession();
+      const r = await fetch("/api/update-prices", { method: "POST", headers: { Authorization: "Bearer " + ((data.session && data.session.access_token) || "") } });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return { message: j.message || "시세 갱신에 실패했어요. (" + r.status + ")" };
+      if (j.updated) { const a = await sb.from("rb_app_state").select("data").eq("id", 1).maybeSingle(); if (a.data && a.data.data && a.data.data.settings) { const st = load(); st.settings = Object.assign({}, st.settings, a.data.data.settings); stateJson = JSON.stringify({ models: st.models, settings: st.settings }); } }
+      return j;
     },
     schedule() { if (!sb || !this.ready) return; clearTimeout(timer); timer = setTimeout(() => this.flush(), 300); },
     async flush() {

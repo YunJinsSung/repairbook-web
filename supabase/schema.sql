@@ -69,6 +69,25 @@ create policy "내 기록 수정" on public.rb_records for update
   with check (user_id = auth.uid() or public.rb_is_admin());
 create policy "운영자 삭제" on public.rb_records for delete using (public.rb_is_admin());
 
+-- 부품 시세 기록 (api/update-prices 가 매일 넣음, 운영자만 조회)
+create table if not exists public.rb_price_history (
+  id bigint generated always as identity primary key,
+  part text not null,                  -- ssdCost1tb | ssdCost2tb | ramCost16
+  price int not null,
+  samples int,
+  sample jsonb,                        -- 계산에 쓴 상품 일부(제목·가격·쇼핑몰)
+  created_at timestamptz default now()
+);
+create index if not exists rb_price_history_part on public.rb_price_history(part, created_at desc);
+alter table public.rb_price_history enable row level security;
+drop policy if exists "운영자 조회" on public.rb_price_history;
+create policy "운영자 조회" on public.rb_price_history for select using (public.rb_is_admin());
+
+-- 시세가 바뀌면 열려 있는 페이지에도 바로 반영되도록 실시간 구독 대상에 추가
+do $$ begin
+  alter publication supabase_realtime add table public.rb_app_state;
+exception when duplicate_object then null; end $$;
+
 -- 운영자 등록: Authentication › Users 에서 이메일 사용자를 만든 뒤, 아래 이메일을 바꿔 실행
 -- insert into public.rb_admins (user_id, note)
 --   select id, '대표' from auth.users where email = '운영자@이메일.com';
