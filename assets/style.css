@@ -432,3 +432,17 @@ ul.notes li + li { margin-top: 4px; }
 .pc-tip div span { margin-left: auto; padding-left: 10px; }
 .pc-table { margin-top: 16px; font-size: 13.5px; }
 .pc-table summary { cursor: pointer; color: var(--ink-2); }
+
+/* 키트 가격 변동 카드 */
+.kp-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.kp-card { background: var(--paper); border: 1px solid var(--line); padding: 20px 18px; display: flex; flex-direction: column; gap: 8px; }
+.kp-card h3 { margin: 0; font-size: 17px; font-weight: 500; }
+.kp-card p { margin: 4px 0 0; line-height: 1.6; }
+.kp-now { font-size: 24px; font-weight: 500; letter-spacing: -.01em; }
+.kp-delta { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+.kp-delta b { font-weight: 500; display: block; }
+.kp-delta.up b { color: #c0392b; } .kp-delta.down b { color: #1f6fd1; } .kp-delta.flat { color: var(--ink-2); }
+.kp-formula { color: var(--ink-2); background: var(--paper-2); padding: 6px 8px; }
+.kp-foot { grid-column: 1 / -1; margin: 4px 0 0; }
+@media (max-width: 960px) { .kp-cards { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 560px) { .kp-cards { grid-template-columns: 1fr; } }

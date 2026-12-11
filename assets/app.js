@@ -1140,7 +1140,13 @@
     return {
       title: "키트",
       keepScroll: false,
-      html: `<section class="kit-hero"><div class="wrap kit-hero-in">
+      html: `<section class="sec paper2 kp-sec" id="prices"><div class="wrap">
+        <div class="sec-head"><div><div class="eyebrow">오늘의 키트 가격 · 부품 시세 ${esc(p.date)} 기준</div><h2 class="h-lg" style="margin-top:10px">부품 시세가 바뀌면<br/>키트 가격도 바뀌어요</h2></div><span class="small muted">다나와 최저가 · 매일 갱신</span></div>
+        <div class="kp-cards" id="kpCards"></div>
+        <div class="eyebrow" style="margin:36px 0 14px">9월부터 지금까지 부품 시세</div>
+        <div id="priceChart" class="pchart"><div class="small muted">시세 기록을 불러오는 중…</div></div>
+      </div></section>
+      <section class="kit-hero"><div class="wrap kit-hero-in">
         <div class="kit-hero-art">${BR.box}</div>
         <div class="kit-hero-copy">
           <div class="eyebrow">REPAIRBOOK STORAGE UPGRADE KIT</div>
@@ -1173,10 +1179,6 @@
           <div><div class="eyebrow">리페어북 부품 포함형 (1TB)</div><div class="amt">${won(p.pkg + p.ssd1)}</div><ul><li>증상 진단과 호환 보장(안 맞으면 무료 교환·환불)</li><li>공구·나사 매트·모델 전용 가이드</li><li>원격 지원과 오진 안심 보장</li><li>설치 패키지만: ${won(p.pkg)}</li></ul></div>
         </div>
       </div></section>
-      <section class="sec paper2" id="prices"><div class="wrap">
-        <div class="sec-head"><div><div class="eyebrow">부품 시세 변동</div><h2 class="h-lg" style="margin-top:10px">9월부터 지금까지</h2></div><span class="small muted">다나와 최저가 · 매일 갱신</span></div>
-        <div id="priceChart" class="pchart"><div class="small muted">시세 기록을 불러오는 중…</div></div>
-      </div></section>
       <section class="sec" id="guarantee"><div class="wrap">
         <div class="sec-head"><div><div class="eyebrow">오진 안심 보장 · 지원 범위</div><h2 class="h-lg" style="margin-top:10px">누가, 어떻게 책임지나요</h2></div></div>
         <div class="scroll-x"><table class="tbl"><thead><tr><th>상황</th><th>리페어북의 대응</th><th>비용 부담</th></tr></thead>
@@ -1186,12 +1188,44 @@
       bind() {
         if (location.hash.includes("guarantee")) setTimeout(() => $("#guarantee").scrollIntoView(), 30);
         fetch("prices.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((j) => {
-          priceChart($("#priceChart"), j);
+          kitPriceCards($("#kpCards"), j); priceChart($("#priceChart"), j);
           let rt; const onR = () => { clearTimeout(rt); rt = setTimeout(() => { const el = $("#priceChart"); if (el) priceChart(el, j); else window.removeEventListener("resize", onR); }, 200); };
           window.addEventListener("resize", onR);
-        }).catch(() => priceChart($("#priceChart"), null));
+        }).catch(() => { kitPriceCards($("#kpCards"), null); priceChart($("#priceChart"), null); });
       }
     };
+  }
+
+  // ---------- 키트별 가격 변동과 근거 ----------
+  function kitPriceCards(el, doc) {
+    if (!el) return;
+    const st = Object.assign({}, SEED.settings, S.s.settings), m = 1 + st.ssdMarginPct / 100;
+    const sale = (c) => Math.round((c * m) / 100) * 100;
+    const hist = ((doc && doc.history) || []).slice().sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const first = (k) => hist.find((h) => h[k] != null), last = (k) => { for (let i = hist.length - 1; i >= 0; i--) if (hist[i][k] != null) return hist[i]; };
+    const low = (k) => hist.reduce((a, h) => (h[k] != null && (a == null || h[k] < a[k]) ? h : a), null);
+    const md = (h) => { const d = new Date(Date.parse(h.at) + 9 * 3600000); return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
+    const man = (v) => (v / 10000).toFixed(1).replace(/\.0$/, "") + "만 원";
+    const pct = (a, b) => { const x = ((b - a) / a) * 100; return (x > 0 ? "+" : "") + x.toFixed(1) + "%"; };
+    const trend = (a, b) => { const x = Math.abs((b - a) / a) * 100; return x < 2 ? "거의 그대로" : b > a ? "올랐어요" : "내렸어요"; };
+    const f1 = first("ssdCost1tb"), l1 = last("ssdCost1tb"), fr = first("ramCost16"), lr = last("ramCost16"), lowR = low("ramCost16");
+    const cards = [];
+    if (f1 && l1) {
+      const why = `SSD 1TB 시세가 ${md(f1)} ${man(f1.ssdCost1tb)}에서 지금 ${man(l1.ssdCost1tb)}으로 ${trend(f1.ssdCost1tb, l1.ssdCost1tb)}. AI 서버용 수요로 메이저 제조사 SSD가 연초부터 높은 가격에 머물러 있어요.`;
+      cards.push({ k: "ssd-add", tag: "저장공간 · 1TB 부품 포함", pkg: st.packagePrice, part: "SSD 1TB", a: f1.ssdCost1tb, b: l1.ssdCost1tb, why });
+      cards.push({ k: "ssd-swap", tag: "저장공간 · 1TB로 교체", pkg: st.swapPackage, part: "SSD 1TB", a: f1.ssdCost1tb, b: l1.ssdCost1tb, why: "SSD 추가 키트와 같은 1TB 부품 시세를 따라가요. 복제 어댑터가 든 교체 패키지 가격만 달라요." });
+    }
+    if (fr && lr) cards.push({ k: "ram", tag: "메모리 · 16GB 1개 추가", pkg: st.ramPackage, part: "RAM 16GB", a: fr.ramCost16, b: lr.ramCost16,
+      why: `DDR5 램은 1년 새 약 5배 오른 뒤 9월부터 35만 원 안팎에서 멈춰 있어요.${lowR && lowR.ramCost16 < Math.min(fr.ramCost16, lr.ramCost16) * 0.99 ? ` ${md(lowR)}에 ${man(lowR.ramCost16)}까지 잠깐 내렸다가 바로 회복했어요.` : ""}` });
+    cards.push({ k: "grease", tag: "발열 · 고정 가격", fixed: st.greaseKit, why: "부품 시세와 관계없는 고정 가격이에요. 구리스·알코올 패드·도구 원가가 거의 변하지 않아요." });
+    el.innerHTML = cards.map((c) => {
+      if (c.fixed != null) return `<div class="kp-card"><div class="eyebrow">${c.tag}</div><h3>${esc(KITS[c.k].name)}</h3><div class="kp-now">${won(c.fixed)}</div><div class="kp-delta flat">9월과 같아요</div><p class="small muted">${esc(c.why)}</p></div>`;
+      const A = c.pkg + sale(c.a), B = c.pkg + sale(c.b), d = B - A;
+      return `<div class="kp-card"><div class="eyebrow">${c.tag}</div><h3>${esc(KITS[c.k].name)}</h3><div class="kp-now">${won(B)}</div>
+        <div class="kp-delta ${Math.abs(d) < A * 0.02 ? "flat" : d > 0 ? "up" : "down"}">9월 ${won(A)} → 지금 ${won(B)} <b>${d === 0 ? "변동 없음" : (d > 0 ? "▲ " : "▼ ") + won(Math.abs(d)) + " (" + pct(A, B) + ")"}</b></div>
+        <div class="kp-formula small">패키지 ${won(c.pkg)} + ${c.part} 시세 ${won(c.b)} × ${m.toFixed(2).replace(/0$/, "")}</div>
+        <p class="small muted">${esc(c.why)}</p></div>`;
+    }).join("") + `<p class="small muted kp-foot">키트 가격 = 패키지 가격 + 부품 시세 × (1 + 마진 ${st.ssdMarginPct}%). 9월 가격은 같은 계산식에 9월 다나와 최저가를 넣은 값이에요. 결제 시점 시세로 확정돼요.</p>`;
   }
 
   // ---------- 부품 시세 변동 그래프 (prices.json history) ----------
