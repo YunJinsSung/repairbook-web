@@ -1,0 +1,8 @@
+{
+  "name": "repairbook-web",
+  "private": true,
+  "description": "리페어북 웹사이트 — 정적 페이지 + Vercel 서버 함수(api/)",
+  "dependencies": {
+    "@vercel/blob": "^2.9.0"
+  }
+}

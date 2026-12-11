@@ -88,12 +88,12 @@
       } catch (e) { console.warn("[RepairBook] 실시간 구독 실패:", e); }
     },
     async refreshPrices() {
-      if (!sb) return { message: "Supabase가 연결되지 않았어요." };
-      const { data } = await sb.auth.getSession();
-      const r = await fetch("/api/update-prices", { method: "POST", headers: { Authorization: "Bearer " + ((data.session && data.session.access_token) || "") } });
+      let token = "";
+      if (sb) { const { data } = await sb.auth.getSession(); token = (data.session && data.session.access_token) || ""; }
+      const r = await fetch("/api/update-prices", { method: "POST", headers: token ? { Authorization: "Bearer " + token } : {} });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) return { message: j.message || "시세 갱신에 실패했어요. (" + r.status + ")" };
-      if (j.updated) { const a = await sb.from("rb_app_state").select("data").eq("id", 1).maybeSingle(); if (a.data && a.data.data && a.data.data.settings) { const st = load(); st.settings = Object.assign({}, st.settings, a.data.data.settings); stateJson = JSON.stringify({ models: st.models, settings: st.settings }); } }
+      if (j.updated) await Prices.pull(true);
       return j;
     },
     schedule() { if (!sb || !this.ready) return; clearTimeout(timer); timer = setTimeout(() => this.flush(), 300); },
@@ -372,6 +372,28 @@
     addInterest(i) { const s = load(); i.id = "I-" + stamp() + "-" + rid(); i.at = new Date().toISOString(); s.interests.unshift(i); save(); },
     addSupport(x) { const s = load(); x.at = new Date().toISOString(); x.id = "S-" + rid(); s.support.unshift(x); save(); return x; }
   };
+  // ---------- 부품 시세 (/api/prices, 10분마다 확인) ----------
+  const PRICE_KEYS = ["ssdCost1tb", "ssdCost2tb", "ramCost16", "priceDate", "priceUpdatedAt", "priceSource"];
+  const Prices = {
+    async pull(force) {
+      if (location.protocol === "file:") return;
+      try {
+        const r = await fetch("/api/prices" + (force ? "?t=" + Date.now() : ""), { cache: force ? "no-store" : "default" });
+        if (!r.ok) return;
+        const j = await r.json(), p = j.settings || {};
+        if (!p.priceUpdatedAt) return;
+        const st = load();
+        if (!force && st.settings.priceUpdatedAt && Date.parse(st.settings.priceUpdatedAt) >= Date.parse(p.priceUpdatedAt)) return;
+        PRICE_KEYS.forEach((k) => { if (p[k] != null) st.settings[k] = p[k]; });
+        try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* ignore */ }
+        window.dispatchEvent(new CustomEvent("rb:data"));
+      } catch (e) { /* 내 컴퓨터(정적 서버)에서는 /api 가 없어 조용히 넘어감 */ }
+    }
+  };
+  Store.pricesSync = Prices;
+
   window.Store = Store;
   Remote.init();
+  Prices.pull();
+  setInterval(() => Prices.pull(true), 10 * 60 * 1000);
 })();

@@ -1252,7 +1252,7 @@
       const st = s.settings;
       const f = (k, label, type = "number", hint = "") => `<div class="field"><label>${label}</label><input type="${type}" data-st="${k}" value="${esc(st[k])}"/>${hint ? `<div class="hint">${hint}</div>` : ""}</div>`;
       const R = S.remote;
-      const priceBox = `<div class="notice" style="margin-bottom:28px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><b style="font-weight:500">부품 시세 자동 반영</b><div class="small muted" style="margin-top:4px">${st.priceUpdatedAt ? `마지막 갱신 ${fmtDate(st.priceUpdatedAt)} · ${esc(st.priceSource || "")}` : "아직 자동 갱신 기록이 없어요."} · 매일 오전 9시 자동 갱신</div></div>${R.admin ? `<button class="btn sm solid" id="priceNow">지금 시세 갱신</button>` : `<span class="small muted">${R.enabled ? "운영자 로그인 후 수동 갱신 가능" : "Supabase 연결 후 동작"}</span>`}</div><div class="small" id="priceRep" style="margin-top:10px"></div></div>`;
+      const priceBox = `<div class="notice" style="margin-bottom:28px"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div><b style="font-weight:500">부품 시세 자동 반영</b><div class="small muted" style="margin-top:4px">${st.priceUpdatedAt ? `마지막 갱신 ${fmtDate(st.priceUpdatedAt)} · ${esc(st.priceSource || "")}` : "아직 자동 갱신 기록이 없어요."} · 매일 오전 9시 자동 갱신</div></div><button class="btn sm solid" id="priceNow">지금 시세 갱신</button></div><div class="small" id="priceRep" style="margin-top:10px"></div></div>`;
       body = priceBox + `<div class="two"><div>
         <div class="eyebrow" style="margin-bottom:16px">가격</div>
         ${f("ssdCost1tb", "1TB 부품 매입가(원)")}${f("ssdCost2tb", "2TB 부품 매입가(원)")}${f("ssdMarginPct", "부품 마진(%)", "number", "판매가 = 매입가 × (1 + 마진) · 매입가는 매일 시세로 자동 갱신")}
@@ -1279,6 +1279,7 @@
       if (j.message) { $("#priceRep").textContent = j.message; return; }
       const names = { ssdCost1tb: "SSD 1TB", ssdCost2tb: "SSD 2TB", ramCost16: "RAM 16GB" };
       $("#priceRep").innerHTML = Object.entries(j.report || {}).map(([k, v]) => `${names[k] || k}: ${v.ok ? `${won(v.prev)} → <b style="font-weight:500">${won(v.price)}</b> (상품 ${v.samples}개)` : esc(v.reason)}`).join("<br/>");
+      if (!j.updated && j.message) $("#priceRep").innerHTML += (j.report && Object.keys(j.report).length ? "<br/>" : "") + esc(j.message);
       toast(j.updated ? "시세를 갱신했어요." : "바뀐 시세가 없어요."); if (j.updated) setTimeout(drawAdmin, 1500);
     });
     $$("[data-stc]", el).forEach((i) => i.addEventListener("change", () => { S.s.settings[i.dataset.stc] = i.checked; S.save(); toast("저장했어요."); }));

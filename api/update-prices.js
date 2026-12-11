@@ -1,12 +1,17 @@
 // Vercel 서버리스 함수: /api/update-prices
-// 네이버 쇼핑 검색 API로 부품 최저가를 모아 시세를 계산하고, Supabase rb_app_state.settings 에 저장함.
-// 사이트는 그 값을 읽어(실시간 구독) 판매가 = 시세 × (1 + 마진) 으로 바로 바꿔 보여 줌.
+// 네이버 쇼핑 검색 API로 부품 최저가를 모아 시세를 계산하고 저장함.
+//   - 항상: Vercel Blob prices/current.json (사이트가 /api/prices 로 읽음)
+//   - Supabase 환경변수가 있으면: rb_app_state.settings 와 rb_price_history 에도 저장
+// 사이트는 판매가 = 시세 × (1 + 마진) 으로 바로 바꿔 보여 줌.
 //
-// 실행: 매일 Vercel Cron(vercel.json) 또는 운영자 화면의 '지금 시세 갱신' 버튼.
+// 실행: 매일 Vercel Cron(vercel.json) 또는 운영자 화면의 '지금 시세 갱신' 버튼(30분에 한 번까지).
 // 필요한 Vercel 환경변수
-//   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY  — Supabase 프로젝트 주소와 service_role 키(서버 전용)
-//   NAVER_CLIENT_ID, NAVER_CLIENT_SECRET     — 네이버 개발자센터 '검색' API 키
-//   CRON_SECRET                              — 아무 긴 문자열(Vercel Cron 호출 확인용)
+//   NAVER_CLIENT_ID, NAVER_CLIENT_SECRET     — 네이버 개발자센터 '검색' API 키 (필수)
+//   BLOB_READ_WRITE_TOKEN                    — Blob 저장소 연결 시 자동 생성 (필수)
+//   CRON_SECRET                              — Vercel Cron 호출 확인용
+//   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY  — (선택) Supabase에도 저장
+const { readPrices, writePrices } = require("./_prices-store");
+const MIN_GAP_MS = 30 * 60 * 1000; // 인증 없는 수동 갱신은 30분에 한 번까지
 
 const PARTS = {
   ssdCost1tb: { label: "NVMe SSD 1TB", query: "NVMe M.2 2280 SSD 1TB", must: [/\b1\s?TB\b/i], min: 40000, max: 700000 },
@@ -41,12 +46,15 @@ async function sb(path, opts = {}) {
   return data;
 }
 
+const hasSupabase = () => !!(env("SUPABASE_URL") && env("SUPABASE_SERVICE_ROLE_KEY"));
+
 // 호출자 확인: Vercel Cron(CRON_SECRET) 또는 로그인한 운영자(rb_admins)
 async function authorized(req) {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : "";
   if (!token) return false;
   if (env("CRON_SECRET") && token === env("CRON_SECRET")) return true;
+  if (!hasSupabase()) return false;
   try {
     const r = await fetch(env("SUPABASE_URL").replace(/\/$/, "") + "/auth/v1/user", {
       headers: { apikey: env("SUPABASE_SERVICE_ROLE_KEY"), Authorization: "Bearer " + token }
@@ -88,14 +96,20 @@ function marketPrice(list) {
 
 module.exports = async (req, res) => {
   if (!["GET", "POST"].includes(req.method)) { res.setHeader("Allow", "GET, POST"); return json(res, 405, { message: "GET 또는 POST만 받아요." }); }
-  const missing = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET"].filter((k) => !env(k));
+  const missing = ["NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET", "BLOB_READ_WRITE_TOKEN"].filter((k) => !env(k));
   if (missing.length) return json(res, 503, { message: "환경변수가 설정되지 않았어요: " + missing.join(", ") });
-  if (!(await authorized(req))) return json(res, 401, { message: "운영자 로그인 또는 Cron 호출만 실행할 수 있어요." });
 
   try {
-    const rows = await sb("/rest/v1/rb_app_state?id=eq.1&select=data");
-    const data = (rows && rows[0] && rows[0].data) || {};
-    const settings = Object.assign({}, data.settings || {});
+    const blob = (await readPrices()) || { settings: {}, history: [] };
+    const trusted = await authorized(req);
+    if (!trusted) {
+      const last = Date.parse((blob.settings || {}).priceUpdatedAt || 0) || 0;
+      if (Date.now() - last < MIN_GAP_MS) return json(res, 200, { updated: false, priceDate: blob.settings.priceDate, report: {}, message: "30분 안에 이미 갱신했어요. 잠시 후 다시 눌러 주세요." });
+    }
+    let data = {};
+    if (hasSupabase()) { const rows = await sb("/rest/v1/rb_app_state?id=eq.1&select=data"); data = (rows && rows[0] && rows[0].data) || {}; }
+    // 직전 시세: Blob 기록 우선, 없으면 Supabase 설정
+    const settings = Object.assign({}, data.settings || {}, blob.settings || {});
     const report = {}, history = [];
 
     for (const [key, part] of Object.entries(PARTS)) {
@@ -117,6 +131,12 @@ module.exports = async (req, res) => {
       settings.priceDate = kstDate();
       settings.priceUpdatedAt = new Date().toISOString();
       settings.priceSource = "네이버 쇼핑 최저가";
+      const keep = ["ssdCost1tb", "ssdCost2tb", "ramCost16", "priceDate", "priceUpdatedAt", "priceSource"];
+      const priceOnly = Object.fromEntries(keep.filter((k) => settings[k] != null).map((k) => [k, settings[k]]));
+      const day = { at: settings.priceUpdatedAt }; history.forEach((h) => (day[h.part] = h.price));
+      await writePrices({ settings: priceOnly, history: (blob.history || []).concat([day]).slice(-120) });
+    }
+    if (changed && hasSupabase()) {
       await sb("/rest/v1/rb_app_state", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
