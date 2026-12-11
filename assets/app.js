@@ -1173,14 +1173,74 @@
           <div><div class="eyebrow">리페어북 부품 포함형 (1TB)</div><div class="amt">${won(p.pkg + p.ssd1)}</div><ul><li>증상 진단과 호환 보장(안 맞으면 무료 교환·환불)</li><li>공구·나사 매트·모델 전용 가이드</li><li>원격 지원과 오진 안심 보장</li><li>설치 패키지만: ${won(p.pkg)}</li></ul></div>
         </div>
       </div></section>
+      <section class="sec paper2" id="prices"><div class="wrap">
+        <div class="sec-head"><div><div class="eyebrow">부품 시세 변동</div><h2 class="h-lg" style="margin-top:10px">9월부터 지금까지</h2></div><span class="small muted">다나와 최저가 · 매일 갱신</span></div>
+        <div id="priceChart" class="pchart"><div class="small muted">시세 기록을 불러오는 중…</div></div>
+      </div></section>
       <section class="sec" id="guarantee"><div class="wrap">
         <div class="sec-head"><div><div class="eyebrow">오진 안심 보장 · 지원 범위</div><h2 class="h-lg" style="margin-top:10px">누가, 어떻게 책임지나요</h2></div></div>
         <div class="scroll-x"><table class="tbl"><thead><tr><th>상황</th><th>리페어북의 대응</th><th>비용 부담</th></tr></thead>
         <tbody>${guarantee.map((g) => `<tr><td>${g[0]}</td><td class="muted">${g[1]}</td><td>${g[2]}</td></tr>`).join("")}</tbody></table></div>
         <p class="small muted" style="margin-top:20px">사용자가 진단 정보를 사실과 다르게 입력했거나 가이드를 따르지 않아 생긴 파손은 사전 고지한 면책 기준이 적용돼요. 데이터 복구는 지원 범위 밖이에요.</p>
       </div></section>`,
-      bind() { if (location.hash.includes("guarantee")) setTimeout(() => $("#guarantee").scrollIntoView(), 30); }
+      bind() {
+        if (location.hash.includes("guarantee")) setTimeout(() => $("#guarantee").scrollIntoView(), 30);
+        fetch("prices.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+          priceChart($("#priceChart"), j);
+          let rt; const onR = () => { clearTimeout(rt); rt = setTimeout(() => { const el = $("#priceChart"); if (el) priceChart(el, j); else window.removeEventListener("resize", onR); }, 200); };
+          window.addEventListener("resize", onR);
+        }).catch(() => priceChart($("#priceChart"), null));
+      }
     };
+  }
+
+  // ---------- 부품 시세 변동 그래프 (prices.json history) ----------
+  const P_SERIES = [
+    { key: "ssdCost1tb", name: "SSD 1TB", sub: "삼성 990 EVO Plus", color: "var(--s1)" },
+    { key: "ssdCost2tb", name: "SSD 2TB", sub: "삼성 990 EVO Plus", color: "var(--s2)" },
+    { key: "ramCost16", name: "RAM 16GB", sub: "삼성 DDR5-5600", color: "var(--s3)" }
+  ];
+  function priceChart(el, doc) {
+    if (!el) return;
+    const hist = ((doc && doc.history) || []).filter((h) => h.at).map((h) => Object.assign({}, h, { t: Date.parse(h.at) })).sort((a, b) => a.t - b.t);
+    if (!hist.length) { el.innerHTML = `<div class="small muted">시세 기록이 아직 없어요.</div>`; return; }
+    const cw = el.clientWidth || 760, W = Math.max(320, Math.min(760, cw)), narrow = W < 520, H = narrow ? 260 : 320, L = narrow ? 40 : 58, R = narrow ? 92 : 128, T = 18, B = 34;
+    const t0 = Date.parse("2026-09-01T00:00:00Z"), t1 = Math.max(hist[hist.length - 1].t, t0 + 86400000);
+    const vals = []; hist.forEach((h) => P_SERIES.forEach((s) => h[s.key] != null && vals.push(h[s.key])));
+    const y0 = Math.floor((Math.min(...vals) * 0.92) / 50000) * 50000, y1 = Math.ceil((Math.max(...vals) * 1.04) / 50000) * 50000;
+    const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R), y = (v) => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    const man = (v) => (v / 10000).toFixed(v % 10000 ? 1 : 0) + "만";
+    const md = (t) => { const d = new Date(t + 9 * 3600000); return `${d.getUTCMonth() + 1}.${d.getUTCDate()}`; };
+    let g = "";
+    for (let v = y0; v <= y1; v += 50000) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="pc-grid"/><text x="${L - 8}" y="${y(v) + 4}" class="pc-tick" text-anchor="end">${man(v)}</text>`;
+    for (let m = 8; m <= 11; m++) { const t = Date.UTC(2026, m, 1) - 9 * 3600000; if (t > t1) break; g += `<text x="${x(t)}" y="${H - 10}" class="pc-tick" text-anchor="middle">${m + 1}월</text>`; }
+    // 선·점, 끝 라벨 위치는 서로 겹치지 않게 최소 간격 유지
+    const ends = [];
+    P_SERIES.forEach((s) => {
+      const pts = hist.filter((h) => h[s.key] != null);
+      if (!pts.length) return;
+      if (pts.length > 1) g += `<polyline points="${pts.map((h) => `${x(h.t).toFixed(1)},${y(h[s.key]).toFixed(1)}`).join(" ")}" class="pc-line" style="stroke:${s.color}"/>`;
+      pts.forEach((h, i) => { if (i === pts.length - 1 || pts.length <= 4) g += `<circle cx="${x(h.t)}" cy="${y(h[s.key])}" r="4" class="pc-dot" style="fill:${s.color}"/>`; });
+      const last = pts[pts.length - 1]; ends.push({ s, v: last[s.key], ty: y(last[s.key]), cy: y(last[s.key]), cx: x(last.t) });
+    });
+    ends.sort((a, b) => a.ty - b.ty); for (let i = 1; i < ends.length; i++) if (ends[i].ty - ends[i - 1].ty < 30) ends[i].ty = ends[i - 1].ty + 30;
+    ends.forEach((e) => { g += `<line x1="${e.cx + 7}" x2="${W - R + 8}" y1="${e.cy}" y2="${e.ty}" class="pc-lead"/><circle cx="${W - R + 14}" cy="${e.ty - 4}" r="4" style="fill:${e.s.color}"/><text x="${W - R + 22}" y="${e.ty}" class="pc-lab">${e.s.name}</text><text x="${W - R + 22}" y="${e.ty + 14}" class="pc-val">${won(e.v)}</text>`; });
+    const first1 = hist.find((h) => h.ssdCost1tb != null), only2 = hist.filter((h) => h.ssdCost2tb != null).length === 1;
+    el.innerHTML = `<div class="pc-legend">${P_SERIES.map((s) => `<span><i style="background:${s.color}"></i>${s.name} <span class="muted">${s.sub}</span></span>`).join("")}</div>
+      <div class="pc-wrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="9월부터 부품 시세 변동 꺾은선 그래프">${g}<line class="pc-cross" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/><rect class="pc-hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></svg><div class="pc-tip" hidden></div></div>
+      <p class="small muted" style="margin-top:14px">9~11월은 다나와 최저가를 인용한 공개 기록이에요(RAM은 주간 최저가, 데스크톱용 DDR5-5600 16GB 기준). 오늘부터는 매일 조사한 값이 쌓여요.${only2 ? " SSD 2TB는 공개된 과거 기록이 없어 오늘 값부터 기록해요." : ""}${first1 ? "" : ""}</p>
+      <details class="pc-table"><summary>표로 보기</summary><div class="scroll-x"><table class="tbl"><thead><tr><th>날짜</th>${P_SERIES.map((s) => `<th>${s.name}</th>`).join("")}</tr></thead><tbody>${hist.slice().reverse().map((h) => `<tr><td>${new Date(h.t + 9 * 3600000).toISOString().slice(0, 10)}</td>${P_SERIES.map((s) => `<td>${h[s.key] != null ? won(h[s.key]) : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+    // 호버/터치: 가장 가까운 기록 날짜에 세로선과 값 표시
+    const svg = $("svg", el), hit = $(".pc-hit", el), cross = $(".pc-cross", el), tip = $(".pc-tip", el);
+    const show = (cx) => {
+      const r = svg.getBoundingClientRect(), vx = ((cx - r.left) / r.width) * W;
+      let best = hist[0]; hist.forEach((h) => { if (Math.abs(x(h.t) - vx) < Math.abs(x(best.t) - vx)) best = h; });
+      const px = x(best.t); cross.setAttribute("x1", px); cross.setAttribute("x2", px); cross.setAttribute("visibility", "visible");
+      tip.innerHTML = `<b>${md(best.t)}</b>` + P_SERIES.filter((s) => best[s.key] != null).map((s) => `<div><i style="background:${s.color}"></i>${s.name} <span>${won(best[s.key])}</span></div>`).join("");
+      tip.hidden = false; const left = (px / W) * r.width; tip.style.left = Math.min(Math.max(left - 70, 0), r.width - 150) + "px";
+    };
+    const hide = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+    hit.addEventListener("pointermove", (e) => show(e.clientX)); hit.addEventListener("pointerdown", (e) => show(e.clientX)); hit.addEventListener("pointerleave", hide);
   }
 
   // ---------- Admin ----------
