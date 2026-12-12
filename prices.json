@@ -1,10 +1,10 @@
 {
   "settings": {
-    "ssdCost1tb": 326800,
+    "ssdCost1tb": 310000,
     "ssdCost2tb": 515600,
-    "ramCost16": 350000,
-    "priceDate": "2026-12-11",
-    "priceUpdatedAt": "2026-12-11T02:35:00.000Z",
+    "ramCost16": 382200,
+    "priceDate": "2026-12-12",
+    "priceUpdatedAt": "2026-12-12T01:28:51.683Z",
     "priceSource": "다나와 최저가 (삼성 990 EVO Plus 1TB·2TB, 삼성 노트북 DDR5-5600 16GB)"
   },
   "history": [
@@ -88,6 +88,12 @@
       "ssdCost1tb": 326800,
       "ssdCost2tb": 515600,
       "ramCost16": 350000
+    },
+    {
+      "at": "2026-12-12T01:28:51.683Z",
+      "ssdCost1tb": 310000,
+      "ssdCost2tb": 515600,
+      "ramCost16": 382200
     }
   ],
   "historyNote": "2026-09~11은 다나와 최저가를 인용한 공개 기록(SSD 1TB: blog.kwt.co.kr SSD 가격 판정, RAM: blog.kwt.co.kr DDR5 가격 전망의 주간 최저가, 데스크톱용 DDR5-5600 16GB 기준), 2026-12-11부터는 매일 조사값"
