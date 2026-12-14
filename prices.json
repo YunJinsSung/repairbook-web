@@ -3,8 +3,8 @@
     "ssdCost1tb": 310000,
     "ssdCost2tb": 515600,
     "ramCost16": 382100,
-    "priceDate": "2026-12-13",
-    "priceUpdatedAt": "2026-12-13T01:28:44.019Z",
+    "priceDate": "2026-12-14",
+    "priceUpdatedAt": "2026-12-14T01:29:21.789Z",
     "priceSource": "다나와 최저가 (삼성 990 EVO Plus 1TB·2TB, 삼성 노트북 DDR5-5600 16GB)"
   },
   "history": [
@@ -97,6 +97,12 @@
     },
     {
       "at": "2026-12-13T01:28:44.019Z",
+      "ssdCost1tb": 310000,
+      "ssdCost2tb": 515600,
+      "ramCost16": 382100
+    },
+    {
+      "at": "2026-12-14T01:29:21.789Z",
       "ssdCost1tb": 310000,
       "ssdCost2tb": 515600,
       "ramCost16": 382100
